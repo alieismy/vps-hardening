@@ -82,12 +82,13 @@ ports_compute() {
 
 # The change starts from the declared rules, with the recorded SSH port allowed.
 ports_checks() {
-  local changed=()
-  if ufw_active; then
-    report PASS ports.ufw 'UFW 已启用'
-  else
-    report FAIL ports.ufw 'UFW 未启用'
-  fi
+  local changed=() ufw
+  ufw="$(ufw_state)" || ufw=unknown
+  case "$ufw" in
+    active) report PASS ports.ufw 'UFW 已启用' ;;
+    inactive) report FAIL ports.ufw 'UFW 未启用' ;;
+    *) report FAIL ports.ufw '无法读取 UFW 的状态（ufw status 失败或超时）' ;;
+  esac
   if diff <(ufw_status_rules | ufw_rule_tokens) <(expected_rule_tokens "$VH_SSH_PORT/tcp/both" "${VH_PORTS_OLD[@]}") >/dev/null; then
     report PASS ports.rules 'UFW 规则与声明一致'
   else

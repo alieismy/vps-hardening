@@ -93,11 +93,23 @@ ufw_user_files_changed() {
   done
 }
 
-# Minutes left until the automatic restore, rounded up.
-minutes_left() {
-  local deadline
+# restore_due_text WHAT: when WHAT, the automatic restore, happens, for people.
+# Past the deadline the restore may still wait for another operation, may
+# have given up waiting (cmd_restore logs it), or the clock was set back
+# (design 2.7); that is said instead of counting below zero.
+restore_due_text() {
+  local deadline left
   deadline="$(state_get deadline "$VH_PENDING_FILE")"
-  printf '%s\n' "$(((${deadline:-0} - $(date +%s) + 59) / 60))"
+  if ! [[ "$deadline" =~ ^[0-9]+$ ]]; then
+    printf '没有记录确认截止时间，无法判断何时%s，详见 %s\n' "$1" "$VH_LOG_FILE"
+    return 0
+  fi
+  left=$((deadline - $(date +%s)))
+  if [ "$left" -gt 0 ]; then
+    printf '约 %s 分钟后%s\n' "$(((left + 59) / 60))" "$1"
+  else
+    printf '确认截止时间已过，%s尚未完成，详见 %s\n' "$1" "$VH_LOG_FILE"
+  fi
 }
 
 verify_state() {
@@ -108,10 +120,10 @@ verify_state() {
   case "$(state_get status)" in
     applied) report PASS state "已应用，确认于 $(state_get confirmed_at)" ;;
     pending)
-      report WARN state "待确认：约 $(minutes_left) 分钟后自动恢复，请从新的 SSH 会话以 root 执行 confirm"
+      report WARN state "待确认：$(restore_due_text 自动恢复)；请从新的 SSH 会话以 root 执行 confirm"
       ;;
     ports-pending)
-      report WARN state "端口变更待确认：约 $(minutes_left) 分钟后恢复原端口，请从新的 SSH 会话以 root 执行 confirm"
+      report WARN state "端口变更待确认：$(restore_due_text 恢复原端口)；请从新的 SSH 会话以 root 执行 confirm"
       ;;
     rolled-back) report FAIL state "已回滚：$(state_get rollback_reason)" ;;
     *) report FAIL state "状态为 $(state_get status | sed 's/^$/未知/')，详见 $VH_LOG_FILE" ;;
@@ -204,10 +216,11 @@ verify_ufw() {
     return 0
   fi
   report PASS ufw.installed 'UFW 已安装'
-  status="$(bounded ufw status verbose 2>/dev/null)" || status=''
   # Here-strings, not printf into a pipe: printf writes line by line, and
   # under pipefail grep -q leaving at the first match fails it with SIGPIPE.
-  if ! grep -qx 'Status: active' <<<"$status"; then
+  if ! status="$(bounded ufw status verbose 2>/dev/null)"; then
+    report FAIL ufw.active '无法读取 UFW 的状态（ufw status verbose 失败或超时）'
+  elif ! grep -qx 'Status: active' <<<"$status"; then
     report FAIL ufw.active 'UFW 未启用'
   else
     report PASS ufw.active 'UFW 已启用'
@@ -556,12 +569,7 @@ verify_auto_updates() {
 verify_boundary() {
   local found=()
 
-  if have dockerd || have docker || unit_exists docker.service; then
-    found+=(Docker)
-  fi
-  if have podman; then
-    found+=(Podman)
-  fi
+  mapfile -t found < <(container_runtimes)
   if [ "${#found[@]}" -gt 0 ]; then
     report FAIL boundary.container "已安装 $(join_by '、' "${found[@]}")，它会绕过 UFW"
   else
@@ -574,8 +582,7 @@ verify_boundary() {
     report PASS boundary.xui-bbr '没有 3X-UI 的 BBR 配置'
   fi
 
-  # The same test for an installed 3X-UI as new-host.xui in preflight.
-  if ! unit_exists x-ui.service && [ ! -e /usr/local/x-ui ]; then
+  if ! xui_installed; then
     report INFO boundary.panel-listen '未安装 3X-UI'
   elif have_record; then
     verify_panel_listen
