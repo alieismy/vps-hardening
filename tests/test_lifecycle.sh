@@ -14,6 +14,8 @@ cd "${BASH_SOURCE[0]%/*}/.."
 . lib/vps-hardening/apply.sh
 # shellcheck source=ports.sh
 . lib/vps-hardening/ports.sh
+# shellcheck source=verify.sh
+. lib/vps-hardening/verify.sh
 
 test_root="$(mktemp -d)"
 trap 'rm -rf -- "$test_root"' EXIT
@@ -264,6 +266,69 @@ assert test "$(state_get status)" = rolled-back
 assert test "$(grep -c '^endpoint-check$' "$VH_TEST_TRACE")" = 1
 assert grep -qx discover "$VH_TEST_TRACE"
 assert test ! -e "$VH_PENDING_FILE"
+# A runtime restore disables UFW unless its status reads inactive: a status
+# that cannot be read must not leave apply's rules loaded behind a successful
+# restore. A failed disable fails the restore and keeps its materials.
+# (Not named ufw: restore_all's local of that name would shadow it in the stub.)
+for ufw_case in active inactive unknown unknown-disable-fails; do
+  fixture "restore-ufw-$ufw_case"
+  rc=0
+  (
+    have() { [ "$1" = ufw ]; }
+    ufw_state() {
+      case "$ufw_case" in
+        active | inactive) printf '%s\n' "$ufw_case" ;;
+        *) return 1 ;;
+      esac
+    }
+    bounded_change() {
+      event "change $*"
+      [ "$ufw_case $1" != 'unknown-disable-fails ufw' ]
+    }
+    restore_all runtime test
+  ) >"$case_root/output" 2>&1 || rc=$?
+  disabled="$(grep -c '^change ufw --force disable$' "$VH_TEST_TRACE" || true)"
+  case "$ufw_case" in
+    inactive) assert test "$disabled" = 0 ;;
+    *) assert test "$disabled" = 1 ;;
+  esac
+  if [ "$ufw_case" = unknown-disable-fails ]; then
+    assert test "$rc" = 1
+    assert test "$(state_get status)" = restore-failed
+    assert grep -q 'UFW 停用' <(state_get rollback_reason)
+    assert test -e "$VH_PENDING_FILE"
+  else
+    assert test "$rc" = 0
+    assert test "$(state_get status)" = rolled-back
+  fi
+done
+
+# A timer-triggered restore that gives up waiting for the lock says so in the
+# tool's log, not only in the journal of its collected unit, and changes nothing.
+fixture restore-lock-timeout
+cp "$VH_STATE_FILE" "$case_root/state-before"
+rc=0
+(vh_lock() { event "lock $1"; return 1; }; cmd_restore timeout vps-hardening-timeout-test) >"$case_root/output" 2>&1 || rc=$?
+assert test "$rc" = 3
+assert grep -q '^log restore (timeout vps-hardening-timeout-test) gave up after waiting 900 s' "$VH_TEST_TRACE"
+assert cmp "$case_root/state-before" "$VH_STATE_FILE"
+assert test -e "$VH_PENDING_FILE"
+assert test "$(grep -Ec '^(files|units|disarm|stop-timers)$' "$VH_TEST_TRACE" || true)" = 0
+
+# Past the deadline a pending change shows that the restore is overdue, never a
+# negative count of minutes; without a recorded deadline it says so.
+fixture restore-due-text
+now="$(date +%s)"
+printf 'deadline=%s\n' "$((now + 290))" >"$VH_PENDING_FILE"
+assert test "$(restore_due_text 自动恢复)" = '约 5 分钟后自动恢复'
+for past in 1 125 3600; do
+  printf 'deadline=%s\n' "$((now - past))" >"$VH_PENDING_FILE"
+  text="$(restore_due_text 恢复原端口)"
+  assert test "$text" = "确认截止时间已过，恢复原端口尚未完成，详见 $VH_LOG_FILE"
+done
+printf 'kind=apply\n' >"$VH_PENDING_FILE"
+assert grep -q '^没有记录确认截止时间' <(restore_due_text 自动恢复)
+
 for operation in apply ports; do
   for failure in known internal; do
     for endpoint in mismatch unknown; do
@@ -294,4 +359,4 @@ done
     if ufw_ssh_rules_ready; then exit 1; fi
   done
 )
-printf '[+] lifecycle decisions: 6 confirm + 12 restore + no-pending + 3 preparation + legacy recovery + 8 failure exits passed; UFW dual-family rules passed at P=22/2222\n'
+printf '[+] lifecycle decisions: 6 confirm + 12 restore + no-pending + 3 preparation + legacy recovery + 4 UFW restore states + lock timeout + deadline text + 8 failure exits passed; UFW dual-family rules passed at P=22/2222\n'

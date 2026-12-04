@@ -103,14 +103,17 @@ status_ports() {
 }
 
 status_pending() {
-  local deadline
+  local deadline what=自动恢复
   deadline="$(state_get deadline "$VH_PENDING_FILE")"
+  [ "$1" != ports-pending ] || what=恢复原端口
   printf '\n'
   if [ "$1" = ports-pending ] && [ -f "$VH_PORTS_SNAPSHOT_DIR/open" ]; then
     printf '变更前的公开端口：%s\n' "$(open_ports_text "$(cat "$VH_PORTS_SNAPSHOT_DIR/open")")"
   fi
-  if [ -n "$deadline" ]; then
-    printf '确认截止：%s（约 %s 分钟后）\n' "$(date -u -d "@$deadline" '+%Y-%m-%d %H:%M:%S UTC')" "$(minutes_left)"
+  if [[ "$deadline" =~ ^[0-9]+$ ]]; then
+    printf '确认截止：%s（%s）\n' "$(date -u -d "@$deadline" '+%Y-%m-%d %H:%M:%S UTC')" "$(restore_due_text "$what")"
+  else
+    printf '%s\n' "$(restore_due_text "$what")"
   fi
   printf '请保持发起变更的会话，另开一个终端，用 root 的密钥登录后执行：\n'
   printf '  %s confirm\n' "$VH_SELF"

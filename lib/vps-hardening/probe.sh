@@ -27,6 +27,22 @@ unit_active() {
   systemctl is-active --quiet -- "$1"
 }
 
+# 3X-UI is installed: its unit or its directory exists. preflight refuses
+# such a host (D6); verify checks the panel listener on it.
+xui_installed() {
+  unit_exists x-ui.service || [ -e /usr/local/x-ui ]
+}
+
+# Container runtimes that bypass UFW (D6), one name per line.
+container_runtimes() {
+  if have dockerd || have docker || unit_exists docker.service; then
+    printf 'Docker\n'
+  fi
+  if have podman; then
+    printf 'Podman\n'
+  fi
+}
+
 # The units among the arguments that are enabled or running.
 units_enabled_or_active() {
   local unit
@@ -56,12 +72,16 @@ ipv6_disabled() {
 
 # Effective sshd configuration evaluated for one user, as `key value` lines.
 # Cached per user; Match blocks are evaluated against a placeholder address.
+# The local port is part of the connection only once it is verified: an
+# unknown port is never taken as 22 (D64), and sshd does not need it.
 sshd_effective() {
-  local user="$1" cache
+  local user="$1" cache conn
   vh_tmp_init
   cache="$VH_TMP/sshd-T.$user"
+  conn="user=$user,$VH_SSHD_PROBE_CONN"
+  [ -z "${VH_SSH_PORT-}" ] || conn="$conn,lport=$VH_SSH_PORT"
   if [ ! -s "$cache" ]; then
-    bounded /usr/sbin/sshd "${VH_SSHD_ARGS[@]}" -T -C "user=$user,host=vps-hardening.invalid,addr=192.0.2.1,laddr=192.0.2.2,lport=${VH_SSH_PORT:-22}" >"$cache" 2>"$VH_TMP/sshd-T.err" ||
+    bounded /usr/sbin/sshd "${VH_SSHD_ARGS[@]}" -T -C "$conn" >"$cache" 2>"$VH_TMP/sshd-T.err" ||
       return 1
   fi
   cat -- "$cache"
@@ -234,8 +254,23 @@ tcp_listen_addresses() {
   ss -H -ltn "sport = :$1" 2>/dev/null | awk '{ addr = $4; sub(/:[0-9]+$/, "", addr); print addr }' | sort -u
 }
 
+# ufw_state: active or inactive, from the first line of `ufw status`. Fails,
+# printing nothing, when UFW is missing or its status cannot be read, so that
+# an unreadable firewall is not taken for an inactive one.
+ufw_state() {
+  local out
+  have ufw || return 1
+  out="$(bounded ufw status 2>/dev/null)" || return 1
+  case "${out%%$'\n'*}" in
+    'Status: active') printf 'active\n' ;;
+    'Status: inactive') printf 'inactive\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+# For callers that only act on an active firewall; unknown counts as not active.
 ufw_active() {
-  have ufw && bounded ufw status 2>/dev/null | awk 'NR == 1 { s = $0 } END { exit s == "Status: active" ? 0 : 1 }'
+  [ "$(ufw_state)" = active ]
 }
 
 # Lines of `ufw show added`, without the header. They do not show the address

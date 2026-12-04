@@ -218,7 +218,7 @@ restore_units() {
 # services have not started yet, so nothing is reloaded or disabled at runtime.
 # Every step runs even if an earlier one failed; the result says what failed.
 restore_all() {
-  local mode="$1" reason="$2" failed=()
+  local mode="$1" reason="$2" failed=() ufw
   RESTORE_FAILED=''
   trap '' INT TERM HUP
   state_set status restoring
@@ -227,9 +227,14 @@ restore_all() {
   vh_log "restore ($mode): $reason"
   if [ "$mode" = runtime ]; then
     stop_timers || true
-    # New hosts start with UFW inactive (FR-02), so restoring means disabling it.
-    if have ufw && [ "$(state_get ufw_was_active)" != yes ] && ufw_active; then
-      bounded_change ufw --force disable >>"$VH_LOG_FILE" 2>&1 || failed+=('UFW 停用')
+    # New hosts start with UFW inactive (FR-02), so restoring means disabling
+    # it. Only a status read as inactive skips that: an unreadable one does
+    # not, or the rules apply loaded would stay while the restore succeeds.
+    if have ufw && [ "$(state_get ufw_was_active)" != yes ]; then
+      ufw="$(ufw_state)" || ufw=unknown
+      if [ "$ufw" != inactive ]; then
+        bounded_change ufw --force disable >>"$VH_LOG_FILE" 2>&1 || failed+=('UFW 停用')
+      fi
     fi
   fi
   # Capture the legacy baseline before its managed jail is restored away.
@@ -357,7 +362,12 @@ cmd_restore() {
   esac
   vh_tmp_init
   # Apply or confirm may hold the lock; their outcome decides what is left to do.
-  vh_lock 900 || internal_error '等待操作锁超时'
+  # Giving up is written to the tool's log as well: systemd keeps this output
+  # only in the journal of a unit that is gone by then (--collect).
+  if ! vh_lock 900; then
+    vh_log "restore ($mode${unit:+ $unit}) gave up after waiting 900 s for the operation lock; this trigger restores nothing" 2>/dev/null || true
+    internal_error '等待操作锁超时：另一个 vps-hardening 操作一直持有操作锁，这次触发的自动恢复已放弃'
+  fi
   if [ ! -e "$VH_PENDING_FILE" ]; then
     printf '没有待确认的变更，无需恢复。\n'
     exit "$VH_EXIT_OK"

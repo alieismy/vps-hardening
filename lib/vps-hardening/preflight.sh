@@ -80,20 +80,15 @@ preflight_inputs() {
 }
 
 preflight_new_host() {
-  local found=() rules changed=() units=() tables=() out
+  local found=() rules changed=() units=() tables=() out ufw=''
 
-  if unit_exists x-ui.service || [ -e /usr/local/x-ui ]; then
+  if xui_installed; then
     report FAIL new-host.xui '已安装 3X-UI（存在 x-ui.service 或 /usr/local/x-ui）：存量主机不在支持范围内（D6）'
   else
     report PASS new-host.xui '没有安装 3X-UI'
   fi
 
-  if have dockerd || have docker || unit_exists docker.service; then
-    found+=(Docker)
-  fi
-  if have podman; then
-    found+=(Podman)
-  fi
+  mapfile -t found < <(container_runtimes)
   if [ "${#found[@]}" -gt 0 ]; then
     report FAIL new-host.container "已安装 $(join_by '、' "${found[@]}")：它会绕过 UFW，存量主机不在支持范围内（D6）"
   else
@@ -122,11 +117,17 @@ preflight_new_host() {
   fi
 
   # `ufw allow` also works while UFW is inactive; such rules would take effect
-  # with apply's `ufw enable`, outside the declaration.
-  if ufw_active; then
-    report FAIL new-host.ufw 'UFW 已启用：存量主机不在支持范围内（D6）'
-  elif ! have ufw; then
+  # with apply's `ufw enable`, outside the declaration. apply records the
+  # state seen here as the one a restore returns to, so it must be known.
+  if have ufw; then
+    ufw="$(ufw_state)" || ufw=unknown
+  fi
+  if [ -z "$ufw" ]; then
     report PASS new-host.ufw 'UFW 未安装'
+  elif [ "$ufw" = active ]; then
+    report FAIL new-host.ufw 'UFW 已启用：存量主机不在支持范围内（D6）'
+  elif [ "$ufw" = unknown ]; then
+    report FAIL new-host.ufw '无法读取 UFW 的状态（ufw status 失败或超时）：不能确认 UFW 未启用'
   else
     if ! rules="$(ufw_added_rules)"; then
       report FAIL new-host.ufw '无法读取 UFW 已添加的规则（ufw show added）'
