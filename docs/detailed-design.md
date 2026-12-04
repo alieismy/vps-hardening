@@ -2112,7 +2112,7 @@ VT-02 的新步骤（第 7.3 节）也在这台主机上用 `m1.sh` 中的函数
 - `sshd -T -C` 不带 `lport` 时返回 0，输出与带 `lport=22` 时逐行相同（104 行）。工作区的 `sshd_effective` 在 P 未核实和 P=22 时输出相同。
 - 让真实的 `ufw status` 失败（以 nobody 运行，返回码 1）：原来的 `ufw_active` 为假，调用方会当作 UFW 未启用，而这台主机上 UFW 实际是启用的；新的 `ufw_state` 返回失败，即无法确定。
 
-**拉取请求与 CI。** 拉取请求 #59 的提交 `5adacc0`：VM 运行 [47253838365](https://github.com/alieismy/vps-hardening/actions/runs/47253838365) 的 30 个作业（三个平台 amd64 上的 matrix、recovery、negative、hardened、legacy 套件，以及非 22 端口下的 matrix、recovery、negative、hardened、non22 套件）第一次尝试全部通过（2026-12-04 02:43～03:20 UTC）；静态检查 [47253838483](https://github.com/alieismy/vps-hardening/actions/runs/47253838483) 通过。CodeRabbit 没有提出需要修改的意见。之后的提交只补记本段和需求 D100，没有改代码，VM 工作流按路径过滤不再运行。
+**拉取请求与 CI。** 拉取请求 #59 的提交 `5adacc0`：VM 运行 [47253838365](https://github.com/alieismy/vps-hardening/actions/runs/47253838365) 的 30 个作业（三个平台 amd64 上的 matrix、recovery、negative、hardened、legacy 套件，以及非 22 端口下的 matrix、recovery、negative、hardened、non22 套件）第一次尝试全部通过（2026-12-04 02:43～03:20 UTC）；静态检查 [47253838483](https://github.com/alieismy/vps-hardening/actions/runs/47253838483) 通过。CodeRabbit 没有提出需要修改的意见。之后的提交只改文档，但 `pull_request` 的路径过滤按整个拉取请求相对 master 的改动判断，不按单个提交，所以每次推送 VM 工作流都会重新运行：补记上述结果的 `1c48e84` 上，VM 运行 [47260677433](https://github.com/alieismy/vps-hardening/actions/runs/47260677433) 的 30 个作业同样第一次尝试全部通过（2026-12-04 03:38～04:00 UTC）。此后只改文档的提交（包括改正本段的这一次），结果见拉取请求的检查，不再逐次补记。
 
 **未完成的验证。** VM 工作流证明三个平台上原有的用例在这次改动后仍然通过，但没有为新的分支（读不出 UFW 状态、等锁放弃、截止时间已过）增加 VM 用例：预检、`ports` 和恢复中新的分支，只有生命周期测试的替身和上面的只读核对作证据，没有在真实主机上让 `ufw status` 在恢复期间失败；会改变系统的命令（`apply`、`rollback`、`ports`、恢复）没有在测试 VPS 上执行。VM 用例在三个平台上都调用 `sshd_effective`，但端口未核实（不带 `lport`）的分支是否被某个用例走到，没有逐一核对，所以 Debian 12（OpenSSH 9.2）和 Ubuntu 24.04（OpenSSH 9.6）上这种调用仍算没有实测。
 
