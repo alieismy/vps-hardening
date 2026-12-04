@@ -9,7 +9,7 @@
 
 为 Debian/Ubuntu VPS 提供基础安全加固，包括：SSH 只允许密钥登录（root 作为管理账户，只能用密钥登录）、UFW 只开放必要端口、Fail2ban，以及自动安全更新。目标是在不明显增加日常管理负担的前提下缩小暴露面，同时避免把管理员锁在服务器外。
 
-**当前正式版：[`v0.2.1`](https://github.com/alieismy/vps-hardening/releases/tag/v0.2.1)（2026-11-22 UTC）。** 由 `v0.1.0`～`v0.2.0` 加固的主机，升级后须执行一次 `vps-hardening update-fail2ban`，见[升级](#升级)。
+**当前正式版：[`v0.2.2`](https://github.com/alieismy/vps-hardening/releases/tag/v0.2.2)（2026-12-04 UTC）。** 由 `v0.1.0`～`v0.2.0` 加固的主机，升级后须执行一次 `vps-hardening update-fail2ban`，见[升级](#升级)。
 
 ## 功能
 
@@ -49,21 +49,21 @@
 
    软件包按需增减，但须保留官方仓库的 `python3`（预检只用标准库解析 SSH 入口）和 systemd 配套的 `busctl`：缺少任一个时，预检在变更前拒绝。只安装 `ufw`、不启用也不添加规则时，主机仍是新机；这一步不要安装 Docker 或 3X-UI，也不要启用其他防火墙服务。
 
-2. 安装 `v0.2.1`：
+2. 安装 `v0.2.2`：
 
    ```bash
    curl --disable --fail --location --proto '=https' --proto-redir '=https' \
-     https://github.com/alieismy/vps-hardening/releases/download/v0.2.1/install.sh \
+     https://github.com/alieismy/vps-hardening/releases/download/v0.2.2/install.sh \
      -o install.sh &&
-   echo '32110ed9ce8ef815a1e3cc5f3ebc3db1dd94eba3cd14e3e6fbde7ac392f3cc70  install.sh' | sha256sum -c - &&
+   echo '04e7dbc1ff50766e7fe34091e72f2fe0726e7fd29c9c77462675597c4832cf1b  install.sh' | sha256sum -c - &&
    bash install.sh
    ```
 
    下载和摘要校验都成功后才执行安装器，任一步失败即停止。安装器先用内置的摘要校验 `SHA256SUMS`，再逐个校验 13 个文件，然后安装到 `/usr/local/bin/vps-hardening` 和 `/usr/local/lib/vps-hardening`；它只放置文件，不执行预检或应用（[详细设计第 2.12 节](docs/detailed-design.md#212-安装脚本)）。
 
-**发行版证明。** 仓库于 2026-11-20 启用不可变发行版，此后发布的发行版（自 `v0.2.0-rc.2` 起）资产和标签不能再修改，可以用 `gh release verify <标签>` 核对 GitHub 的发行版证明，例如 `gh release verify v0.2.1`。`v0.2.0-rc.1` 及更早的发行版不受这项保护，以各自发布页上的摘要校验为准（需求 D71）。
+**发行版证明。** 仓库于 2026-11-20 启用不可变发行版，此后发布的发行版（自 `v0.2.0-rc.2` 起）资产和标签不能再修改，可以用 `gh release verify <标签>` 核对 GitHub 的发行版证明，例如 `gh release verify v0.2.2`。`v0.2.0-rc.1` 及更早的发行版不受这项保护，以各自发布页上的摘要校验为准（需求 D71）。
 
-**其他版本。** 各版本的安装命令和摘要见各自的[发布页](https://github.com/alieismy/vps-hardening/releases)。`v0.2.1` 标签及其源码归档中的 README 是发布前的快照，其中的安装示例仍指向 `v0.2.0`；安装 `v0.2.1` 请使用上面的命令。
+**其他版本。** 各版本的安装命令和摘要见各自的[发布页](https://github.com/alieismy/vps-hardening/releases)。`v0.2.2` 标签及其源码归档中的 README 是发布前的快照，其中的安装示例仍指向 `v0.2.1`；安装 `v0.2.2` 请使用上面的命令。
 
 **从仓库运行（开发版）。** 仓库中的 `install.sh` 没有绑定发行版，执行时拒绝。也可以直接运行 `bin/vps-hardening`：待确认期间，自动恢复按这个路径调用它，所以确认之前不要移动或删除仓库目录。
 
@@ -116,10 +116,11 @@ P 不能与面板或业务端口同号，TCP/UDP 不用于绕过用途冲突；P
 用新版本发布页上的安装命令重新安装。安装器只替换程序文件，不执行预检或应用。
 
 - **待确认期间**：安装器拒绝升级，须先用旧工具完成确认或等待恢复。
-- **从 `v0.1.0`～`v0.2.0` 升级到 `v0.2.1`**：`verify` 对 Fail2ban 旧的 `journalmatch` 报告警告。执行 `vps-hardening update-fail2ban`，它只改写本工具的 jail 文件和它的记录摘要，然后重启 Fail2ban；执行之前，Fail2ban 仍按旧值工作，偶尔要多失败一次才封禁（需求 D84，[详细设计第 8.36 节](docs/detailed-design.md#836-vt-33-偶发少计的原因需求-d79)）。
+- **从 `v0.2.1` 升级到 `v0.2.2`**：已应用的配置和记录不变，不需要额外的命令（需求 D100、D104）。
+- **从 `v0.1.0`～`v0.2.0` 升级到 `v0.2.1` 及以后的版本**：`verify` 对 Fail2ban 旧的 `journalmatch` 报告警告。执行 `vps-hardening update-fail2ban`，它只改写本工具的 jail 文件和它的记录摘要，然后重启 Fail2ban；执行之前，Fail2ban 仍按旧值工作，偶尔要多失败一次才封禁（需求 D84，[详细设计第 8.36 节](docs/detailed-design.md#836-vt-33-偶发少计的原因需求-d79)）。
 - **从 `v0.1.1` 及更早的版本升级**：shell 没有登记在 `/etc/shells` 中、有公钥和免密 sudo 的账户，升级后 `verify` 报告 `accounts.nopasswd` 不符合，回滚后重新应用即可。
 - **状态记录格式**：自 `v0.2.0-rc.2` 起，状态记录带格式编号 `record_format`；主机的记录格式高于要安装的版本能读取的格式时，安装器拒绝安装（需求 D70）。`v0.2.0-rc.1` 写的记录没有这个字段，按格式 2 读取。已发布旧版的记录缺少 P 等字段时，仅在旧格式、来源版本、原 jail 的 22 基线以及当前 SSH 入口均能核实的条件下只读兼容，不回写或猜测缺失字段；完整的新记录由完整回滚后重新应用生成。
-- **降级**：由 `v0.2.1` 加固或已执行 `update-fail2ban` 的主机，降级到 `v0.2.0` 及更早的版本不受支持（[详细设计第 9 节](docs/detailed-design.md#9-已知限制与后续)）。
+- **降级**：由 `v0.2.1` 及以后的版本加固或已执行 `update-fail2ban` 的主机，降级到 `v0.2.0` 及更早的版本不受支持（[详细设计第 9 节](docs/detailed-design.md#9-已知限制与后续)）。
 
 ## 配套仓库与执行顺序
 
@@ -161,10 +162,10 @@ P 不能与面板或业务端口同号，TCP/UDP 不用于绕过用途冲突；P
 
 ## 项目状态
 
-- **发布**：正式版 `v0.2.1` 于 2026-11-22（UTC）发布并设为 Latest，代码与预发行版 `v0.2.1-rc.1` 相同，只改版本号。
+- **发布**：正式版 `v0.2.2` 于 2026-12-04（UTC）发布并设为 Latest，代码与预发行版 `v0.2.2-rc.1` 相同，只改版本号。
 - **CI**：发布前，拉取请求和 master 都在 Debian 12、Debian 13、Ubuntu 24.04 的 amd64 虚拟机中通过了 30 个作业的测试矩阵和静态检查；15 项公开资产匿名下载后与构建一致，GitHub 的发行版证明核对通过。
-- **真实 VPS**：`v0.2.x` 只在一台已加固的 Debian 13 主机（服务商预设的非 22 端口）上做过原地增量验收和升级，升级到 `v0.2.1` 后 `verify` 44 项通过。新机上的首次预检、应用和确认没有用 `v0.2.x` 在真实 VPS 上做过，以虚拟机证据为准。`v0.1.x` 的真实主机验收（M5）在一台全新安装的 Debian 13 测试 VPS 上完成。
-- **未覆盖**：Debian 12 和 Ubuntu 24.04 只有虚拟机证据；arm64 只作参考，`v0.2.1` 没有运行；外部 IPv6 路径和服务商真实 NAT 未验收。
+- **真实 VPS**：`v0.2.x` 在两台已加固的 Debian 13 主机上做过原地升级。一台在服务商预设的非 22 端口上，做过原地增量验收，升级到 `v0.2.1` 后 `verify` 44 项通过。另一台是测试 VPS，由 `v0.1.2` 加固（旧格式的记录，22 端口），从 `v0.2.0-rc.1` 升级到 `v0.2.2-rc.1` 并执行 `update-fail2ban` 后 `verify` 45 项通过；它的服务商是否在适用范围内没有核实。`v0.2.2` 本身与 `v0.2.2-rc.1` 只差版本号。新机上的首次预检、应用和确认没有用 `v0.2.x` 在真实 VPS 上做过，以虚拟机证据为准。`v0.1.x` 的真实主机验收（M5）在一台全新安装的 Debian 13 测试 VPS 上完成。
+- **未覆盖**：Debian 12 和 Ubuntu 24.04 只有虚拟机证据；arm64 只作参考，`v0.2.2` 没有运行；`v0.2.2` 中恢复的新分支（读不出 UFW 状态、等锁放弃）只有测试替身的证据，没有在真实主机上触发；外部 IPv6 路径和服务商真实 NAT 未验收。
 
 各版本的变化见 [Releases](https://github.com/alieismy/vps-hardening/releases)；发布、CI 和验收的完整记录见[详细设计第 8 节](docs/detailed-design.md#8-运行证据)，已知限制见[第 9 节](docs/detailed-design.md#9-已知限制与后续)。
 

@@ -11,7 +11,7 @@ Baseline security hardening for Debian/Ubuntu VPS: key-only SSH login (root is t
 
 > This README is translated from the [Chinese README](README.zh-CN.md). The documents under `docs/` and the tool's own messages are in Chinese. Where the two READMEs differ, the Chinese README prevails.
 
-**Current release: [`v0.2.1`](https://github.com/alieismy/vps-hardening/releases/tag/v0.2.1) (2026-11-22 UTC).** Hosts hardened by `v0.1.0` to `v0.2.0` must run `vps-hardening update-fail2ban` once after upgrading; see [Upgrading](#upgrading).
+**Current release: [`v0.2.2`](https://github.com/alieismy/vps-hardening/releases/tag/v0.2.2) (2026-12-04 UTC).** Hosts hardened by `v0.1.0` to `v0.2.0` must run `vps-hardening update-fail2ban` once after upgrading; see [Upgrading](#upgrading).
 
 ## Features
 
@@ -51,21 +51,21 @@ Prerequisites: root has a usable public key (binding an SSH key in the provider'
 
    Adjust the package list as needed, but keep `python3` from the official repositories (preflight parses the SSH endpoint with the standard library only) and systemd's `busctl`: without either, preflight refuses before any change. A host with `ufw` installed but neither enabled nor given rules still counts as fresh. Do not install Docker or 3X-UI in this step, and do not enable another firewall service.
 
-2. Install `v0.2.1`:
+2. Install `v0.2.2`:
 
    ```bash
    curl --disable --fail --location --proto '=https' --proto-redir '=https' \
-     https://github.com/alieismy/vps-hardening/releases/download/v0.2.1/install.sh \
+     https://github.com/alieismy/vps-hardening/releases/download/v0.2.2/install.sh \
      -o install.sh &&
-   echo '32110ed9ce8ef815a1e3cc5f3ebc3db1dd94eba3cd14e3e6fbde7ac392f3cc70  install.sh' | sha256sum -c - &&
+   echo '04e7dbc1ff50766e7fe34091e72f2fe0726e7fd29c9c77462675597c4832cf1b  install.sh' | sha256sum -c - &&
    bash install.sh
    ```
 
    The installer runs only after the download and the digest check both succeed; the chain stops at the first failure. The installer first checks `SHA256SUMS` against its built-in digest, then checks each of the 13 files, and installs them to `/usr/local/bin/vps-hardening` and `/usr/local/lib/vps-hardening`. It only places files; it does not run preflight or apply ([detailed design §2.12](docs/detailed-design.md#212-安装脚本)).
 
-**Release attestation.** Immutable releases were enabled for this repository on 2026-11-20. Releases published since then (from `v0.2.0-rc.2` on) cannot have their assets or tags changed, and their GitHub release attestation can be checked with `gh release verify <tag>`, for example `gh release verify v0.2.1`. `v0.2.0-rc.1` and earlier releases predate this protection; rely on the digests on their release pages (requirements D71).
+**Release attestation.** Immutable releases were enabled for this repository on 2026-11-20. Releases published since then (from `v0.2.0-rc.2` on) cannot have their assets or tags changed, and their GitHub release attestation can be checked with `gh release verify <tag>`, for example `gh release verify v0.2.2`. `v0.2.0-rc.1` and earlier releases predate this protection; rely on the digests on their release pages (requirements D71).
 
-**Other versions.** Each release page lists its own install command and digest ([Releases](https://github.com/alieismy/vps-hardening/releases)). The README inside the `v0.2.1` tag and its source archives is a pre-release snapshot whose install example still points to `v0.2.0`; to install `v0.2.1`, use the command above.
+**Other versions.** Each release page lists its own install command and digest ([Releases](https://github.com/alieismy/vps-hardening/releases)). The README inside the `v0.2.2` tag and its source archives is a pre-release snapshot whose install example still points to `v0.2.1`; to install `v0.2.2`, use the command above.
 
 **Running from the repository (development version).** The repository's `install.sh` is not bound to a release and refuses to run. You can run `bin/vps-hardening` directly instead: while a change is pending, the automatic restore calls it by that path, so do not move or delete the repository directory before confirming.
 
@@ -118,10 +118,11 @@ A restore first makes a best effort to restore the managed files and services, t
 Reinstall with the install command from the new release's page. The installer only replaces the program files; it does not run preflight or apply.
 
 - **While a change is pending**: the installer refuses to upgrade. Confirm the change with the old tool first, or wait for the restore.
-- **From `v0.1.0`–`v0.2.0` to `v0.2.1`**: `verify` warns about Fail2ban's old `journalmatch`. Run `vps-hardening update-fail2ban`; it rewrites only this tool's jail file and its recorded digest, then restarts Fail2ban. Until then, Fail2ban keeps the old value and occasionally needs one more failed attempt before it bans (requirements D84, [detailed design §8.36](docs/detailed-design.md#836-vt-33-偶发少计的原因需求-d79)).
+- **From `v0.2.1` to `v0.2.2`**: the applied configuration and the record are unchanged; no further command is needed (requirements D100, D104).
+- **From `v0.1.0`–`v0.2.0` to `v0.2.1` or later**: `verify` warns about Fail2ban's old `journalmatch`. Run `vps-hardening update-fail2ban`; it rewrites only this tool's jail file and its recorded digest, then restarts Fail2ban. Until then, Fail2ban keeps the old value and occasionally needs one more failed attempt before it bans (requirements D84, [detailed design §8.36](docs/detailed-design.md#836-vt-33-偶发少计的原因需求-d79)).
 - **From `v0.1.1` or earlier**: if an account whose shell is not listed in `/etc/shells` has a public key and passwordless sudo, `verify` reports `accounts.nopasswd` as non-compliant after the upgrade; roll back and apply again.
 - **State record format**: since `v0.2.0-rc.2` the state record carries a format number, `record_format`. If the host's record format is newer than the version being installed can read, the installer refuses (requirements D70). Records written by `v0.2.0-rc.1` lack this field and are read as format 2. When a record from an earlier published version lacks fields such as P, it is read for compatibility, read-only, only if the old format, the source version, the original jail's port-22 baseline and the current SSH endpoint can all be verified; missing fields are never written back or guessed. A complete new record is produced by a full rollback followed by a new apply.
-- **Downgrading**: downgrading a host hardened by `v0.2.1`, or one where `update-fail2ban` has run, to `v0.2.0` or earlier is not supported ([detailed design §9](docs/detailed-design.md#9-已知限制与后续)).
+- **Downgrading**: downgrading a host hardened by `v0.2.1` or later, or one where `update-fail2ban` has run, to `v0.2.0` or earlier is not supported ([detailed design §9](docs/detailed-design.md#9-已知限制与后续)).
 
 ## Companion repositories and order
 
@@ -163,10 +164,10 @@ Confirmed on 2026-10-10 and revised up to 2026-11-20; the [requirements specific
 
 ## Project status
 
-- **Release**: `v0.2.1` was published on 2026-11-22 (UTC) and set as Latest; its code is that of pre-release `v0.2.1-rc.1` with only the version changed.
+- **Release**: `v0.2.2` was published on 2026-12-04 (UTC) and set as Latest; its code is that of pre-release `v0.2.2-rc.1` with only the version changed.
 - **CI**: before release, both the pull request and master passed the 30-job test matrix in amd64 virtual machines on Debian 12, Debian 13 and Ubuntu 24.04, as well as the static checks. The 15 public assets, downloaded anonymously, matched the build, and the GitHub release attestation verifies.
-- **Real VPS**: `v0.2.x` has been accepted on a single real host, an already-hardened Debian 13 host on the provider's preset non-22 port, through in-place incremental acceptance and upgrades; after the upgrade to `v0.2.1`, `verify` passed all 44 checks. First-time preflight, apply and confirm on a fresh host have not been done with `v0.2.x` on a real VPS; they rely on VM evidence. Real-host acceptance of `v0.1.x` (M5) was done on a freshly installed Debian 13 test VPS.
-- **Not covered**: Debian 12 and Ubuntu 24.04 have VM evidence only; arm64 is a reference only and was not run for `v0.2.1`; the external IPv6 path and real provider NAT have not been accepted.
+- **Real VPS**: `v0.2.x` has been upgraded in place on two already-hardened Debian 13 hosts. One, on the provider's preset non-22 port, went through in-place incremental acceptance; after the upgrade to `v0.2.1`, `verify` passed all 44 checks. The other is a test VPS hardened by `v0.1.2` (an old-format record, port 22); after an upgrade from `v0.2.0-rc.1` to `v0.2.2-rc.1` and `update-fail2ban`, `verify` passed all 45 checks; whether its provider is within the eligible scope has not been verified. `v0.2.2` itself differs from `v0.2.2-rc.1` only in the version. First-time preflight, apply and confirm on a fresh host have not been done with `v0.2.x` on a real VPS; they rely on VM evidence. Real-host acceptance of `v0.1.x` (M5) was done on a freshly installed Debian 13 test VPS.
+- **Not covered**: Debian 12 and Ubuntu 24.04 have VM evidence only; arm64 is a reference only and was not run for `v0.2.2`; the new restore branches in `v0.2.2` (an unreadable UFW status, giving up on the lock) have only test-double evidence and have not fired on a real host; the external IPv6 path and real provider NAT have not been accepted.
 
 Changes in each version are listed under [Releases](https://github.com/alieismy/vps-hardening/releases). The full records of releases, CI and acceptance are in [detailed design §8](docs/detailed-design.md#8-运行证据), and the known limitations in [§9](docs/detailed-design.md#9-已知限制与后续).
 
