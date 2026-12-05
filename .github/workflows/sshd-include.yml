@@ -1,0 +1,31 @@
+name: sshd-include-debian13
+
+on:
+  push:
+    branches: [codex/sshd-include-debian13-actions]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  documented-command:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check test syntax
+        run: python3 -c "import ast; [ast.parse(open(p).read()) for p in ('tests/ssh_include_vm.py', 'tests/guest/ssh_include.py')]"
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils
+          if test -e /dev/kvm; then sudo chmod a+rw /dev/kvm; fi
+      - name: Run the unchanged documented command in Debian 13
+        run: python3 tests/ssh_include_vm.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sshd-include-debian13-evidence
+          path: .tmp/vm/evidence/
+          retention-days: 14
