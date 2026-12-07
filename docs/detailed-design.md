@@ -2178,7 +2178,14 @@ VT-02 的新步骤（第 7.3 节）也在这台主机上用 `m1.sh` 中的函数
 - `passwordauthentication=NO`、带引号的 `"without-password"`、带行尾注释的 `Yes # c` 为 `same`。
 - 没有片段目录 `Include` 的主配置返回 1。
 
-`tests/static.sh` 和 `tests/test_lifecycle.sh` 通过。mawk（Debian、Ubuntu 默认的 awk）和真实的 sshd 只在 VM 中运行，结果在本拉取请求的 CI 完成后补记。
+`tests/static.sh` 和 `tests/test_lifecycle.sh` 通过。
+
+**VM。** 拉取请求 #67 的提交 `54f38ea` 上，VM 运行 [47740143892](https://github.com/alieismy/vps-hardening/actions/runs/47740143892)（2026-12-07 03:07～03:32 UTC）的 30 个作业第一次尝试全部通过，静态检查 [47740143832](https://github.com/alieismy/vps-hardening/actions/runs/47740143832)（含 ShellCheck）通过。下载 6 个 negative 作业（三个平台，P=22 和 P=2222）的证据逐项核对，结果相同：
+- 用 `sshd -T -C` 确认：sshd 取了 `Include` 之前块中的 `passwordauthentication no`；主配置开头和 `00-early.conf` 中的 `ChallengeResponseAuthentication yes` 都被当作 `kbdinteractiveauthentication yes`。
+- VT-02 的 5 个新用例（第 7.3 节）：取值相同的块退出码为 0，`sshd.include` 通过并列出 5 行；`PasswordAuthentication yes` 和别名 `ChallengeResponseAuthentication yes` 退出码为 1，`sshd.include` 不符合并列出这一行，前者的 `apply` 在预检阶段被拒绝；`00-early.conf` 取值相同时退出码为 0，`sshd.dropin-order` 通过并列出它，用别名写入不同的值时退出码为 1，`sshd.dropin-order` 不符合。原有的 `Match` 用例中 `sshd.include` 仍通过。
+- 覆盖层上，真实的主配置开头写入同样的块：预检退出码为 0，`apply` 的输出中 `sshd.include` 列出这 5 行；经伪终端 `apply` 后进入待确认，从新会话 `confirm` 成功，root 仍能登录；之后 `verify` 退出码为 0，前后状态摘要相同，root 和镜像默认用户的 FR-04 生效值符合，`DenyUsers` 同时含 `vh-nobody` 和镜像默认用户，主配置的摘要与写入后相同。
+
+这些在三个平台的 awk 和真实的 sshd 上验证了按取值判定、别名和 `DenyUsers` 的累加；没有在真实 VPS 上运行新代码。
 
 ## 9. 已知限制与后续
 
