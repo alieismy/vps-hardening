@@ -693,6 +693,45 @@ phase_vt23_setup() {
   log "fail2ban.service is $(systemctl is-enabled fail2ban.service 2>/dev/null || true)"
 }
 
+# Requirements D108: INCLUDE_BLOCK before the drop-in Include of the real main
+# config, written in place so that its mode and owner stay. Preflight passes
+# and names the lines; tests/vm.py then applies and confirms.
+phase_include_setup() {
+  settle
+  quiet_apt_upgrades
+  printf '%s\n' "${INCLUDE_BLOCK[@]}" | cat - /etc/ssh/sshd_config >"$PRIVATE/sshd_config-include"
+  cat "$PRIVATE/sshd_config-include" >/etc/ssh/sshd_config
+  /usr/sbin/sshd -t || fail 'sshd rejects the main config with the block'
+  file_sha /etc/ssh/sshd_config >"$PRIVATE/include-main.sha256"
+  capture include-preflight "$VH" preflight
+  expect_rc include-preflight 0
+  expect_text include-preflight "之前设置的受管选项与本工具片段的取值相同（$INCLUDE_SAME）"
+  expect_clean include-preflight
+}
+
+# After apply and confirm with the block: verify passes, the effective values
+# meet FR-04, DenyUsers holds the block's entry and the drop-in's, and the main
+# config is as the setup left it.
+phase_include_applied() {
+  local user account name
+  user="$(default_user)"
+  record_state "$phase_dir/state"
+  [ "$(state_value status)" = applied ] || fail "status is $(state_value status), expected applied"
+  no_restore_armed
+  verify_passes include-verify
+  for account in root "$user"; do
+    sshd_is "$account" passwordauthentication no
+    sshd_is "$account" kbdinteractiveauthentication no
+  done
+  sshd_is root permitrootlogin without-password
+  sshd_is root pubkeyauthentication yes
+  for name in vh-nobody "$user"; do
+    awk '$1 == "denyusers" { for (i = 2; i <= NF; i++) print $i }' "$phase_dir/state/sshd-$user.txt" |
+      grep -qx -- "$name" || fail "$name is not in DenyUsers"
+  done
+  [ "$(file_sha /etc/ssh/sshd_config)" = "$(cat "$PRIVATE/include-main.sha256")" ] || fail 'the main sshd config changed'
+}
+
 m2_main() {
   local phase="${1-}"
   [ "$#" -eq 0 ] || shift
@@ -713,6 +752,8 @@ m2_main() {
     m2-rebooted) phase_m2_rebooted ;;
     m2-rolled-back) phase_m2_rolled_back "$@" ;;
     vt23-setup) phase_vt23_setup ;;
+    include-setup) phase_include_setup ;;
+    include-applied) phase_include_applied ;;
     *) fail "unknown phase: $phase" ;;
   esac
   log "phase $phase passed"

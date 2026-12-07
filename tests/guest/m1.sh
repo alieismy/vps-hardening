@@ -432,6 +432,48 @@ quoted_files() {
   printf '"Match" Address 198.51.100.0/24\n    PasswordAuthentication yes\n    MaxAuthTries 4\n' >>"$PRIVATE/sshd_config-keyword"
 }
 
+# The block one provider's fresh Debian 13 image has before the drop-in Include
+# (docs/troubleshooting.md), plus a DenyUsers line (requirements D108). The
+# values are the drop-in's own, one of them through an alias; sshd appends
+# DenyUsers lines.
+readonly INCLUDE_BLOCK=(
+  '# cloud-init-hardening-top (sshd first-match-wins; keep at top)'
+  'PasswordAuthentication no'
+  'PermitRootLogin prohibit-password'
+  'PubkeyAuthentication yes'
+  'KbdInteractiveAuthentication no'
+  'ChallengeResponseAuthentication no'
+  'UseDNS no'
+  'DenyUsers vh-nobody'
+)
+readonly INCLUDE_SAME='PasswordAuthentication no；PermitRootLogin prohibit-password；PubkeyAuthentication yes；KbdInteractiveAuthentication no；ChallengeResponseAuthentication no'
+
+# include_files: copies of the main sshd config with lines before the drop-in
+# Include (requirements D108): INCLUDE_BLOCK; a different value; an alias with
+# a different value. Also two copies of the drop-in directory with a drop-in
+# that sorts before the tool's: the same values; a different value through an
+# alias.
+include_files() {
+  local name
+  printf '%s\n' "${INCLUDE_BLOCK[@]}" | cat - /etc/ssh/sshd_config >"$PRIVATE/sshd_config-same"
+  printf 'PasswordAuthentication yes\n' | cat - /etc/ssh/sshd_config >"$PRIVATE/sshd_config-differs"
+  printf 'ChallengeResponseAuthentication yes\n' | cat - /etc/ssh/sshd_config >"$PRIVATE/sshd_config-alias"
+  for name in same differs; do
+    rm -rf "$PRIVATE/sshd_config.d-$name"
+    cp -a /etc/ssh/sshd_config.d "$PRIVATE/sshd_config.d-$name"
+  done
+  printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' >"$PRIVATE/sshd_config.d-same/00-early.conf"
+  printf 'ChallengeResponseAuthentication yes\n' >"$PRIVATE/sshd_config.d-differs/00-early.conf"
+}
+
+# sshd_value_with FILE TARGET KEYWORD: the value sshd takes for KEYWORD as root,
+# with FILE over TARGET.
+sshd_value_with() {
+  local out
+  out="$(bound "$1" "$2" /usr/sbin/sshd -T -C "user=root,host=vps-hardening.invalid,addr=192.0.2.1,laddr=192.0.2.2,lport=$GUEST_SSH_PORT")" &&
+    awk -v key="$3" '$1 == key { print $2 }' <<<"$out"
+}
+
 # sshd_max_auth_tries FILE ADDR: MaxAuthTries as sshd evaluates it for a
 # connection from ADDR, with FILE over the main sshd config.
 sshd_max_auth_tries() {
@@ -562,6 +604,43 @@ phase_negative() {
   expect_rc vt02-match-keyword 1
   expect_match vt02-match-keyword '^\[FAIL\] sshd\.match +/etc/ssh/sshd_config 中有 Match 块'
   expect_clean vt02-match-keyword
+
+  # Requirements D108: a line read before the drop-in counts only when its
+  # value differs from the drop-in's. sshd itself confirms what it takes: the
+  # block's values, and the alias for kbdinteractiveauthentication.
+  include_files
+  [ "$(sshd_value_with "$PRIVATE/sshd_config-same" /etc/ssh/sshd_config passwordauthentication)" = no ] ||
+    fail 'sshd does not take PasswordAuthentication from the block before the Include'
+  [ "$(sshd_value_with "$PRIVATE/sshd_config-alias" /etc/ssh/sshd_config kbdinteractiveauthentication)" = yes ] ||
+    fail 'sshd does not take ChallengeResponseAuthentication as kbdinteractiveauthentication'
+  [ "$(sshd_value_with "$PRIVATE/sshd_config.d-differs" /etc/ssh/sshd_config.d kbdinteractiveauthentication)" = yes ] ||
+    fail 'sshd does not take the alias from the early drop-in'
+  log 'sshd takes the values before the drop-in Include and the ChallengeResponseAuthentication alias'
+  capture vt02-include-same bound "$PRIVATE/sshd_config-same" /etc/ssh/sshd_config "$VH" preflight "${GOOD_ARGS[@]}"
+  expect_rc vt02-include-same 0
+  expect_report vt02-include-same PASS sshd.include
+  expect_text vt02-include-same "之前设置的受管选项与本工具片段的取值相同（$INCLUDE_SAME）"
+  expect_clean vt02-include-same
+  capture vt02-include-differs bound "$PRIVATE/sshd_config-differs" /etc/ssh/sshd_config "$VH" preflight "${GOOD_ARGS[@]}"
+  expect_rc vt02-include-differs 1
+  expect_report vt02-include-differs FAIL sshd.include
+  expect_text vt02-include-differs '取值与本工具片段不同的受管选项（PasswordAuthentication yes）'
+  expect_clean vt02-include-differs
+  apply_refused vt02-include-apply sshd.include "$PRIVATE/sshd_config-differs" /etc/ssh/sshd_config
+  capture vt02-include-alias bound "$PRIVATE/sshd_config-alias" /etc/ssh/sshd_config "$VH" preflight "${GOOD_ARGS[@]}"
+  expect_rc vt02-include-alias 1
+  expect_report vt02-include-alias FAIL sshd.include
+  expect_text vt02-include-alias '取值与本工具片段不同的受管选项（ChallengeResponseAuthentication yes）'
+  expect_clean vt02-include-alias
+  capture vt02-dropin-same bound "$PRIVATE/sshd_config.d-same" /etc/ssh/sshd_config.d "$VH" preflight "${GOOD_ARGS[@]}"
+  expect_rc vt02-dropin-same 0
+  expect_text vt02-dropin-same '00-early.conf 排在 00-vps-hardening.conf 之前，设置的受管选项与本工具片段的取值相同'
+  expect_clean vt02-dropin-same
+  capture vt02-dropin-differs bound "$PRIVATE/sshd_config.d-differs" /etc/ssh/sshd_config.d "$VH" preflight "${GOOD_ARGS[@]}"
+  expect_rc vt02-dropin-differs 1
+  expect_report vt02-dropin-differs FAIL sshd.dropin-order
+  expect_text vt02-dropin-differs '00-early.conf 排在 00-vps-hardening.conf 之前，有 Match 或取值与本工具片段不同的受管选项'
+  expect_clean vt02-dropin-differs
 
   # Root stays the only login after apply, so sshd must not refuse it; and
   # confirm needs the login session ID that pam_loginuid sets.

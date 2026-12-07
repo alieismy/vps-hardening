@@ -18,8 +18,14 @@ readonly VH_TIMEOUT_MIN=3
 readonly VH_TIMEOUT_MAX=60
 # Packages apply installs (design 7.3 step 4).
 readonly VH_PACKAGES=(ufw fail2ban nftables python3-systemd unattended-upgrades)
-# sshd keywords the tool manages; nothing may set them before its drop-in.
-readonly VH_SSHD_MANAGED='permitrootlogin passwordauthentication kbdinteractiveauthentication pubkeyauthentication denyusers'
+# The sshd keywords the tool's drop-in sets, each with the values that count as
+# the drop-in's own (keyword=value[,value]). sshd keeps the first value of a
+# keyword, so a line read before the drop-in decides it; a line with one of
+# these values changes nothing (requirements D108). The aliases are those that
+# servconf.c maps to the same option in OpenSSH 9.2p1, 9.6p1 and 10.0p1.
+# DenyUsers is not listed: sshd appends every DenyUsers line, so an earlier one
+# does not displace the drop-in's.
+readonly VH_SSHD_MANAGED='permitrootlogin=prohibit-password,without-password passwordauthentication=no kbdinteractiveauthentication=no challengeresponseauthentication=no skeyauthentication=no pubkeyauthentication=yes dsaauthentication=yes'
 # Placeholder connection for sshd -T -C, which evaluates the configuration for
 # one user. Match blocks are refused (FR-04), so the address decides nothing.
 readonly VH_SSHD_PROBE_CONN='host=vps-hardening.invalid,addr=192.0.2.1,laddr=192.0.2.2'

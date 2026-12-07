@@ -170,7 +170,8 @@ preflight_new_host() {
 }
 
 preflight_sshd() {
-  local dropin="$VH_SSHD_DROPIN_DIR/$VH_SSHD_DROPIN_NAME" file name early=()
+  local dropin="$VH_SSHD_DROPIN_DIR/$VH_SSHD_DROPIN_NAME" main="${VH_SSHD_CONFIG:-$VH_SSHD_MAIN}"
+  local file name lines early=() same=() differs=()
 
   if ! bounded /usr/sbin/sshd "${VH_SSHD_ARGS[@]}" -t 2>"$VH_TMP/sshd-t.err"; then
     report FAIL sshd.config "sshd 配置检查失败：$(head -n 1 "$VH_TMP/sshd-t.err")"
@@ -182,25 +183,42 @@ preflight_sshd() {
   fi
   report PASS sshd.config '能读取 sshd 生效配置'
 
-  if sshd_include_first; then
-    report PASS sshd.include "${VH_SSHD_CONFIG:-$VH_SSHD_MAIN} 先包含 $VH_SSHD_DROPIN_DIR/*.conf"
+  # Lines read before the drop-in win for its keywords; those with the
+  # drop-in's own values change nothing (requirements D108). apply checks the
+  # effective values again before it reloads sshd.
+  if ! lines="$(sshd_early_lines "$main" "$VH_SSHD_DROPIN_DIR/")"; then
+    report FAIL sshd.include "$main 没有包含 $VH_SSHD_DROPIN_DIR/*.conf，本工具的片段不会被读取"
   else
-    report FAIL sshd.include "${VH_SSHD_CONFIG:-$VH_SSHD_MAIN} 中，Include $VH_SSHD_DROPIN_DIR/*.conf 之前已经设置了受管选项或 Match，本工具的片段无法生效"
+    mapfile -t differs < <(sed -n 's/^differs //p' <<<"$lines")
+    mapfile -t same < <(sed -n 's/^same //p' <<<"$lines")
+    if [ "${#differs[@]}" -gt 0 ]; then
+      report FAIL sshd.include "$main 中，Include $VH_SSHD_DROPIN_DIR/*.conf 之前有 Match 或取值与本工具片段不同的受管选项（$(join_by '；' "${differs[@]}")），本工具的片段无法生效"
+    elif [ "${#same[@]}" -gt 0 ]; then
+      report PASS sshd.include "$main 在 Include $VH_SSHD_DROPIN_DIR/*.conf 之前设置的受管选项与本工具片段的取值相同（$(join_by '；' "${same[@]}")）"
+    else
+      report PASS sshd.include "$main 先包含 $VH_SSHD_DROPIN_DIR/*.conf"
+    fi
   fi
 
-  # Drop-ins sorting before ours would win for the managed keywords.
+  # Drop-ins sorting before ours are read first too.
+  same=()
   for file in "$VH_SSHD_DROPIN_DIR"/*.conf; do
     [ -f "$file" ] || continue
     name="${file##*/}"
     [ "$name" != "$VH_SSHD_DROPIN_NAME" ] || continue
-    if [[ "$name" < "$VH_SSHD_DROPIN_NAME" ]] && sshd_file_sets_managed "$file"; then
-      early+=("$name")
-    fi
+    [[ "$name" < "$VH_SSHD_DROPIN_NAME" ]] || continue
+    lines="$(sshd_early_lines "$file")"
+    case $'\n'"$lines" in
+      *$'\n''differs '*) early+=("$name") ;;
+      *$'\n''same '*) same+=("$name") ;;
+    esac
   done
   if [ "${#early[@]}" -gt 0 ]; then
-    report FAIL sshd.dropin-order "$(join_by '、' "${early[@]}") 排在 $VH_SSHD_DROPIN_NAME 之前并设置了受管选项"
+    report FAIL sshd.dropin-order "$(join_by '、' "${early[@]}") 排在 $VH_SSHD_DROPIN_NAME 之前，有 Match 或取值与本工具片段不同的受管选项"
   elif [ -e "$dropin" ]; then
     report FAIL sshd.dropin-order "$dropin 已存在"
+  elif [ "${#same[@]}" -gt 0 ]; then
+    report PASS sshd.dropin-order "$(join_by '、' "${same[@]}") 排在 $VH_SSHD_DROPIN_NAME 之前，设置的受管选项与本工具片段的取值相同"
   else
     report PASS sshd.dropin-order "$VH_SSHD_DROPIN_NAME 将先于其他片段生效"
   fi
@@ -453,31 +471,41 @@ function sshd_args(s, args,    n, i, len, c, d, q, arg) {
 }
 '
 
-# The main config must reach the drop-in Include before setting any managed
-# keyword or opening a Match block, because sshd keeps the first value.
-sshd_include_first() {
-  awk -v managed=" $VH_SSHD_MANAGED " -v dir="$VH_SSHD_DROPIN_DIR/" "$VH_SSHD_AWK"'
+# sshd_early_lines FILE [DIR]: the lines of FILE, read by sshd before the
+# tool's drop-in, that decide a keyword the drop-in sets (VH_SSHD_MANAGED), one
+# per line as "same LINE" or "differs LINE"; LINE is the line without its
+# surrounding blanks. Values compare as sshd compares them, ignoring case. A
+# Match line always differs: it is refused anyway, and what follows it applies
+# only to some connections. With DIR, FILE is the main config: reading stops at
+# the Include of DIR, and the status is 1 when there is none.
+sshd_early_lines() {
+  awk -v managed="$VH_SSHD_MANAGED" -v dir="${2-}" "$VH_SSHD_AWK"'
+    BEGIN {
+      n = split(managed, pairs, " ")
+      for (i = 1; i <= n; i++) {
+        split(pairs[i], kv, "=")
+        accept[kv[1]] = "," kv[2] ","
+      }
+    }
     {
       key = sshd_keyword($0)
       if (key == "") next
-      if (key == "include") {
+      if (dir != "" && key == "include") {
         n = sshd_args(sshd_rest, args)
         for (i = 1; i <= n; i++) if (index(args[i], dir) == 1) { found = 1; exit }
         next
       }
-      if (key == "match" || index(managed, " " key " ") > 0) { exit }
+      if (key != "match" && !(key in accept)) next
+      line = $0
+      sub(/^[ \t\r]+/, "", line)
+      sub(/[ \t\r\n\f]+$/, "", line)
+      if (key != "match" && sshd_args(sshd_rest, args) >= 1 && index(accept[key], "," tolower(args[1]) ",") > 0) {
+        print "same " line
+      } else {
+        print "differs " line
+      }
     }
-    END { exit found ? 0 : 1 }
-  ' "${VH_SSHD_CONFIG:-$VH_SSHD_MAIN}"
-}
-
-sshd_file_sets_managed() {
-  awk -v managed=" $VH_SSHD_MANAGED " "$VH_SSHD_AWK"'
-    {
-      key = sshd_keyword($0)
-      if (key != "" && (key == "match" || index(managed, " " key " ") > 0)) { hit = 1; exit }
-    }
-    END { exit hit ? 0 : 1 }
+    END { if (dir != "" && !found) exit 1 }
   ' "$1"
 }
 
