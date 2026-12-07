@@ -4,7 +4,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v1.2（2026-12-05） |
+| 文档版本 | v1.3（2026-12-07） |
 | 适用版本 | 按 vps-hardening v0.2.2 的实现编写 |
 | 状态 | 操作指引；各项验证边界见对应小节，不替代发布验收 |
 
@@ -242,3 +242,20 @@ cmp -s -- "$backup/original" /etc/ssh/sshd_config &&
 **复现与证据：**[专用 workflow](../.github/workflows/sshd-include.yml) 调用 [VM 入口](../tests/ssh_include_vm.py)，由 [客体测试](../tests/guest/ssh_include.py) 构造上述场景。在装有 QEMU、qemu-utils、cloud-image-utils 和 SSH 客户端的独立 Linux runner 上，从仓库根目录运行 `python3 tests/ssh_include_vm.py`；框架要求 `.tmp/vm` 尚不存在，避免覆盖已有测试材料。Actions 的 `sshd-include-debian13-evidence` 制品保留 14 天，包含被测提交、镜像摘要、环境版本、逐项断言、完整代码块、真实配置求值、命令输出、备份和复制轨迹；本次制品已另行下载保留。制品过期后，可用固定测试提交重跑，但软件包仓库内容可能变化，应重新记录实际版本。
 
 **隔离与未验证边界：**全部 SSH 测试连接均指向 runner 的 `127.0.0.1`，经 QEMU 转发到临时客体；没有连接或修改真实 VPS，测试结束后关闭客体。此轮已提供整段自动命令在真实 Debian 13 环境下执行的证据，但只覆盖表中 3 个场景；本地替身测试中的其他错误注入和反向对照没有在本轮原生环境重复。未运行 `apply`、`confirm` 或 `verify`，未重载 sshd；结束后的新 root SSH 连接是在原测试配置恢复后建立的，只证明测试传输仍可用，不证明调整后配置的服务加载或登录验收。断电、强制终止、并发修改、ACL/扩展属性、其他发行版或架构均未验证，真实 VPS 上的整段自动命令执行仍无证据。
+
+#### master 合并后：静态检查与全部 VM 测试的最终结果
+
+2026-12-07 核对 [PR #65](https://github.com/alieismy/vps-hardening/pull/65) 合并后的 `master` 提交 [`09fb8d1`](https://github.com/alieismy/vps-hardening/commit/09fb8d1be0d07586f87e241f9f4199a386fd7c20)，确认以下两个工作流均已完成并成功：
+
+| 检查 | 最终结果 | 证据 |
+|---|---|---|
+| 静态检查 | `success`；覆盖语法、换行、密钥模式、SSH 端点与状态兼容性、确认与恢复顺序及 ShellCheck | [运行 47506552375](https://github.com/alieismy/vps-hardening/actions/runs/47506552375) |
+| 常规 VM 测试 | 第 2 次尝试后汇总为 **30 项成功、0 项失败**，没有等待中的作业 | [运行 47506552351](https://github.com/alieismy/vps-hardening/actions/runs/47506552351) |
+
+**首次失败与排查：**VM 工作流首次运行有 29 项通过，`non22 hardened ubuntu2404 amd64` 失败于 `VT-51` 的 `listen-all` 场景。该场景故意把面板监听地址改为非回环地址；`verify` 正确报告唯一不符合项 `boundary.panel-listen` 并返回 1，这是测试预期。真正导致作业失败的是随后比较前后快照的断言：`/etc/fwupd/fwupd.conf` 权限从 `0644` 变为 `0640`，触发 `state changed between drift-before and drift-after`。[首次失败作业](https://github.com/alieismy/vps-hardening/actions/runs/47506552351/job/145632027194)
+
+下载归档并比较完整快照后，确认唯一差异为上述文件权限，文件内容哈希、加固配置和规则未变化；客体启动日志同时显示 `fwupd-refresh.timer` 已启动。这些证据支持后台固件更新服务干扰快照比较的解释，但归档没有直接记录执行权限变更的进程，因此**根因尚未完全确认**，不能据此认定为已证实的 fwupd 缺陷，也不能认定为 `vps-hardening verify` 修改了该文件。
+
+随后仅重跑这一个失败作业，使用同一提交，未修改代码、未放宽快照断言。重跑于 **2026-12-05 20:09:45（新加坡时间，UTC 为 12:09:45）**完成，实际非 22 端口 SSH 测试及证据上传步骤均成功。[单项重跑作业](https://github.com/alieismy/vps-hardening/actions/runs/47506552351/job/145662979016) 最终 30 项成功由首次通过的 29 项与这次重跑通过的 1 项组成，不表示 30 项都执行了第二遍。本次排查没有修改产品代码或测试断言。
+
+**证据边界：**这些结果证明上述合并提交的静态检查及常规 VM 测试最终通过；一次重跑通过不证明偶发快照干扰已被消除。常规 VM 测试与上一节的自动命令专项测试是不同的验证范围，不能用本节结果扩大整段自动命令的已验证场景，也不替代真实 VPS 验收。全部操作限于仓库、GitHub Actions 及隔离客体，没有连接或修改真实 VPS；前述自动命令的未验证边界继续保留。
