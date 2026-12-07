@@ -890,6 +890,18 @@ def negative(ctx, image):
             vt27_ports(guest)
             vt27_rollback(ctx, guest)
 
+    # Requirements D108: the block some provider images put before the drop-in
+    # Include, with the drop-in's own values, no longer stops apply.
+    with Guest(ctx, 'include', ctx.overlay(prepared, 'include.qcow2')) as guest:
+        guest.ready()
+        guest.phase('include-setup', script='m2.sh')
+        status, output = guest.interactive('include-apply', f'{VH} apply')
+        check(status == 0 and APPLIED in output, 'D108: apply with the block before the Include awaits confirmation')
+        status, output = guest.command('include-confirm', f'{VH} confirm')
+        check(status == 0 and '已确认' in output, 'D108: confirm from a new root session')
+        guest.must_login('root', 'after confirming with the block before the Include')
+        guest.phase('include-applied', script='m2.sh')
+
     # VT-72, local part: the release installer on a host the tool never touched.
     with Guest(ctx, 'vt72', ctx.overlay(prepared, 'vt72.qcow2')) as guest:
         guest.ready()
